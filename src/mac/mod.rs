@@ -108,7 +108,7 @@ pub fn single_instance() -> bool {
     let _ = std::fs::create_dir_all(&dir);
     let path = std::ffi::CString::new(dir.join("chatty.lock").as_os_str().as_encoded_bytes()).unwrap_or_default();
     unsafe {
-        let fd = libc::open(path.as_ptr(), libc::O_CREAT | libc::O_RDWR, 0o644);
+        let fd = libc::open(path.as_ptr(), libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC, 0o644);
         if fd < 0 {
             return true;
         }

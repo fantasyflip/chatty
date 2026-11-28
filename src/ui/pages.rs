@@ -1010,7 +1010,14 @@ fn settings(ui: &mut Ui, c: &mut Col, st: &mut PageState) {
         set(ui, "microphone", if i == 0 { String::new() } else { options[i].clone() });
     }
     if cfg!(target_os = "macos") {
-        let r = row(ui, c, "Trigger", "What you hold to dictate", 300.0);
+        // Pressed alone, fn also runs the system's Globe-key action (emoji
+        // picker, input source switch), which the tap cannot suppress.
+        let hint = if cfg.trigger == "fn" {
+            "In System Settings › Keyboard, set \"Press Globe key to\" to Do Nothing"
+        } else {
+            "What you hold to dictate"
+        };
+        let r = row(ui, c, "Trigger", hint, 300.0);
         let triggers = ["ctrl+numpad_divide", "right_option", "right_command", "fn"];
         let labels: Vec<String> = ["Control + keypad /", "Right Option", "Right Command", "fn (Globe)"].map(String::from).to_vec();
         let ti = triggers.iter().position(|t| *t == cfg.trigger).unwrap_or(0);

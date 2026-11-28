@@ -524,7 +524,7 @@ pub fn watch(shared: Shared, on_change: impl Fn(&Config, &Config) + Send + 'stat
             let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
             let open = |p: &Path| {
                 let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap_or_default();
-                unsafe { libc::open(c.as_ptr(), libc::O_EVTONLY) }
+                unsafe { libc::open(c.as_ptr(), libc::O_EVTONLY | libc::O_CLOEXEC) }
             };
             let kq = unsafe { libc::kqueue() };
             let dir_fd = open(&dir);
@@ -557,6 +557,13 @@ pub fn watch(shared: Shared, on_change: impl Fn(&Config, &Config) + Send + 'stat
                         continue;
                     }
                     return;
+                }
+                // The directory is also the data folder (log, stats.db and its
+                // journal, models), so most of its events are not about the
+                // config. Skip them unless the file itself was replaced or
+                // touched; an editor's save by rename changes its mtime.
+                if ev.ident == dir_fd as usize && mtime(&path) == last {
+                    continue;
                 }
                 // Editors write in several steps; let them finish.
                 std::thread::sleep(std::time::Duration::from_millis(150));

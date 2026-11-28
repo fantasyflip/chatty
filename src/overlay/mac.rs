@@ -29,6 +29,9 @@ struct Anim {
     last: Option<Frame>,
     level: f32,
     timer: bool,
+    /// Bumped when a tick chain starts; an older chain's pending tick sees
+    /// the mismatch and ends, so only one chain ever runs.
+    tick_gen: u64,
     geo: Option<Geo>,
     min_w: f32,
     min_h: f32,
@@ -48,6 +51,7 @@ thread_local! {
         last: None,
         level: 0.0,
         timer: false,
+        tick_gen: 0,
         geo: None,
         min_w: 0.0,
         min_h: 0.0,
@@ -69,7 +73,9 @@ pub(super) fn post() {
     }
 }
 
-/// Hide timers for notices and cards, restarted when the mode changes.
+/// Hide timers for notices and cards, restarted on every post that shows
+/// one (like the Windows host's TIMER_HIDE on WM_UPDATE), so a repeated
+/// identical notice stays its full time.
 fn arm_hide() {
     let mode = VIEW.lock().unwrap().mode.clone();
     let changed = LAST_MODE.with(|m| {
@@ -78,7 +84,7 @@ fn arm_hide() {
         *m = Some(mode.clone());
         changed
     });
-    if !changed {
+    if !changed && !matches!(mode, Mode::Notice(_) | Mode::Card { .. }) {
         return;
     }
     let ms = match &mode {
@@ -111,19 +117,20 @@ fn arm_hide() {
 fn set_timer(anim: &mut Anim, on: bool) {
     if on && !anim.timer {
         anim.timer = true;
-        tick();
+        anim.tick_gen += 1;
+        tick(anim.tick_gen);
     } else if !on {
         anim.timer = false;
     }
 }
 
-fn tick() {
-    after_main(FRAME_MS, || {
-        let on = ANIM.with(|a| a.borrow().timer);
-        if on {
+fn tick(generation: u64) {
+    after_main(FRAME_MS, move || {
+        let live = |a: &Anim| a.timer && a.tick_gen == generation;
+        if ANIM.with(|a| live(&a.borrow())) {
             render();
-            if ANIM.with(|a| a.borrow().timer) {
-                tick();
+            if ANIM.with(|a| live(&a.borrow())) {
+                tick(generation);
             }
         }
     });

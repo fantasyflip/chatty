@@ -40,8 +40,15 @@ impl Receiver_ {
 
 impl Drop for Receiver_ {
     fn drop(&mut self) {
-        // Stopping the run loop ends the reader thread, which closes the device.
-        unsafe { CFRunLoopStop(self.run_loop.0) };
+        // Stopping the run loop ends the reader thread, which closes the
+        // device. Both the run loop and the device carry a retain of ours, so
+        // they are still valid here even when the reader thread has already
+        // exited (receiver unplugged).
+        unsafe {
+            CFRunLoopStop(self.run_loop.0);
+            CFRelease(self.run_loop.0 as CFTypeRef);
+            CFRelease(self.dev.0 as CFTypeRef);
+        }
     }
 }
 
@@ -110,6 +117,9 @@ pub fn open_receiver(tx: &Sender<Msg>) -> Option<Receiver_> {
             log::warn!("logitech: cannot open the receiver's HID++ interface");
             return None;
         }
+        // One retain for the reader thread, one for `Receiver_` (writes may
+        // still be in flight after the thread ended).
+        CFRetain(dev as CFTypeRef);
         CFRetain(dev as CFTypeRef);
         let dev = Dev(dev);
         let (loop_tx, loop_rx) = mpsc::channel();
@@ -121,6 +131,9 @@ pub fn open_receiver(tx: &Sender<Msg>) -> Option<Receiver_> {
             IOHIDDeviceScheduleWithRunLoop(dev.0, rl, kCFRunLoopDefaultMode);
             IOHIDDeviceRegisterInputReportCallback(dev.0, (*ctx).buf.as_mut_ptr(), 64, Some(on_report), ctx as *mut c_void);
             IOHIDDeviceRegisterRemovalCallback(dev.0, Some(on_removed), ctx as *mut c_void);
+            // Released by `Receiver_`'s Drop, which may run after this thread
+            // (and its thread-local run loop) is gone.
+            CFRetain(rl as CFTypeRef);
             let _ = loop_tx.send(Loop(rl));
             CFRunLoopRun();
             IOHIDDeviceRegisterInputReportCallback(dev.0, (*ctx).buf.as_mut_ptr(), 64, None, std::ptr::null_mut());
@@ -131,9 +144,15 @@ pub fn open_receiver(tx: &Sender<Msg>) -> Option<Receiver_> {
             drop(Box::from_raw(ctx));
         });
         if spawned.is_err() {
+            IOHIDDeviceClose(dev.0, 0);
+            CFRelease(dev.0 as CFTypeRef);
+            CFRelease(dev.0 as CFTypeRef);
             return None;
         }
-        let run_loop = loop_rx.recv().ok()?;
+        let Ok(run_loop) = loop_rx.recv() else {
+            CFRelease(dev.0 as CFTypeRef);
+            return None;
+        };
         Some(Receiver_ { dev, run_loop, _manager: manager })
     }
 }
