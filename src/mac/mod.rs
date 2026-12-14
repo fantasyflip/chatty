@@ -108,7 +108,7 @@ pub fn single_instance() -> bool {
     let _ = std::fs::create_dir_all(&dir);
     let path = std::ffi::CString::new(dir.join("chatty.lock").as_os_str().as_encoded_bytes()).unwrap_or_default();
     unsafe {
-        let fd = libc::open(path.as_ptr(), libc::O_CREAT | libc::O_RDWR, 0o644);
+        let fd = libc::open(path.as_ptr(), libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC, 0o644);
         if fd < 0 {
             return true;
         }
@@ -120,7 +120,7 @@ pub fn single_instance() -> bool {
     true
 }
 
-const AGENT: &str = "com.github.fantasyflip.chatty";
+const AGENT: &str = "com.github.warflash.chatty";
 
 fn agent_path() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/LaunchAgents").join(format!("{AGENT}.plist")))
@@ -211,7 +211,10 @@ pub fn quit() -> ! {
     logi::shutdown();
     overlay::shutdown();
     log::logger().flush();
-    std::process::exit(0);
+    // `_exit`, not `exit`: the atexit destructors of ggml's Metal backend
+    // abort when the loaded models still hold GPU buffers, which turned
+    // every Quit into a crash report. The OS frees everything anyway.
+    unsafe { libc::_exit(0) }
 }
 
 /// `chatty --clipboard-test`: checks lazy-provider paste confirmation with

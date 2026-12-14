@@ -149,13 +149,16 @@ extern "C-unwind" fn provide(this: *mut AnyObject, _sel: Sel, _pb: *mut AnyObjec
             d.refused.push(0);
             return;
         }
+        // Recorded before setString: once the item has its last promised
+        // type, AppKit may call `finished` from inside that call, and
+        // `wait_read` must never see the text gone without the read.
+        d.read = Some(Read { at: Instant::now(), pid: 0 });
         text
     };
     if let (Some(item), Some(ty)) = (unsafe { item.as_ref() }, unsafe { ty.as_ref() }) {
         let s = nsstring(&text);
         let _: bool = unsafe { msg_send![item, setString: &*s, forType: ty] };
     }
-    DEFERRED.lock().unwrap().read = Some(Read { at: Instant::now(), pid: 0 });
     READ.notify_all();
 }
 
